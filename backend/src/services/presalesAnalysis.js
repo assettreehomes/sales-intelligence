@@ -13,6 +13,10 @@ import dotenv from 'dotenv';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { claimInFlight, releaseInFlight } from './inFlight.js';
+import {
+    splitEnabled, TRANSCRIPT_PROMPT, isValidTranscript, noConversationByRule, buildScoringPrompt,
+    needsReview, firstModel, scoreViaRouter, SONNET
+} from './presalesSplit.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: join(__dirname, '../../.env') });
@@ -249,6 +253,65 @@ async function generatePresalesAnalysis(audioUri, mimeType, prompt) {
     return validatePresalesAnalysis(JSON.parse(text));
 }
 
+/** Split path step 1: Gemini writes only the transcript, with thinking off. */
+async function transcribePresales(audioUri, mimeType) {
+    const response = await flashQueue.callVertex(() => model.generateContent({
+        contents: [{
+            role: 'user',
+            parts: [
+                { fileData: { mimeType, fileUri: audioUri } },
+                { text: TRANSCRIPT_PROMPT }
+            ]
+        }],
+        generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 8192,
+            thinkingConfig: { thinkingBudget: 0 }
+        }
+    }), 'presales-transcript');
+    const candidate = response.response?.candidates?.[0];
+    const text = (candidate?.content?.parts ?? []).filter(p => !p.thought).map(p => p.text ?? '').join('').trim();
+    if (!isValidTranscript(text)) {
+        throw new Error(`transcript unusable (${candidate?.finishReason ?? 'no candidate'}, ${text.length} chars)`);
+    }
+    return text;
+}
+
+/** Split path: Gemini transcript, then rule / Claude Haiku / Claude Sonnet scoring through the ai-router. */
+async function analyzePresalesSplit(ticketId, audioUri, mimeType, ticketInfo) {
+    const transcript = await transcribePresales(audioUri, mimeType);
+
+    const byRule = noConversationByRule(transcript);
+    if (byRule) {
+        console.log(`📞 Presales split: ${ticketId} no conversation by rule (${byRule.skip_reason})`);
+        return { ...validatePresalesAnalysis(byRule), analysis_path: 'split-rule', analysis_model: null };
+    }
+
+    const prompt = buildScoringPrompt(getPresalesAnalysisPrompt(ticketInfo), transcript);
+    const first = firstModel(ticketInfo.duration_seconds);
+    let scored;
+    try {
+        scored = await scoreViaRouter(prompt, first, presalesResponseSchema, validatePresalesAnalysis);
+    } catch (error) {
+        if (first === SONNET) throw error;
+        console.warn(`⚠️ Presales split: first scoring failed for ${ticketId} (${error.message}); trying ${SONNET}`);
+        scored = await scoreViaRouter(prompt, SONNET, presalesResponseSchema, validatePresalesAnalysis);
+    }
+
+    // Fake calls and number requests trigger HR alerts or count against the agent: Sonnet re-checks Haiku's call.
+    if (scored.provider === 'claude' && scored.model !== SONNET && needsReview(scored.analysis)) {
+        try {
+            const reviewed = await scoreViaRouter(prompt, SONNET, presalesResponseSchema, validatePresalesAnalysis);
+            console.log(`🔎 Presales split: ${ticketId} re-checked by ${reviewed.model} (Haiku said ${scored.analysis.call_authenticity}, ${scored.analysis.number_requests?.instances?.length ?? 0} number asks)`);
+            scored = reviewed;
+        } catch (error) {
+            console.warn(`⚠️ Presales split: Sonnet re-check failed for ${ticketId}; keeping Haiku result. ${error.message}`);
+        }
+    }
+
+    return { ...scored.analysis, analysis_path: `split-${scored.provider}`, analysis_model: scored.model };
+}
+
 /**
  * Analyze a TeleCMI phone call recording using the presales-specific prompt.
  * Reads audio from GCS (same bucket as phone recordings).
@@ -262,6 +325,18 @@ export async function analyzePresalesAudio(ticketId, ticketInfo = {}) {
     const audioUri  = getAudioUri(ticketId, extension);
     const mimeType  = mimeTypes[extension] || 'audio/mpeg';
     const prompt    = getPresalesAnalysisPrompt(ticketInfo);
+
+    if (splitEnabled()) {
+        try {
+            console.log(`📞 Presales split: transcribing ${audioUri} (${mimeType})`);
+            const split = await analyzePresalesSplit(ticketId, audioUri, mimeType, ticketInfo);
+            console.log(`✅ Presales split complete (${split.analysis_path}${split.analysis_model ? ` ${split.analysis_model}` : ''}). Score: ${split.overall_score}/10 | Outcome: ${split.call_outcome} | Authenticity: ${split.call_authenticity}`);
+            return split;
+        } catch (error) {
+            if (is429(error)) throw error; // Vertex quota: let the queue / autoRetry handle it, as before
+            console.warn(`⚠️ Presales split failed for ${ticketId}; falling back to Gemini audio analysis. Reason: ${error.message}`);
+        }
+    }
 
     console.log(`📞 Presales Phase 1: Analyzing ${audioUri} (${mimeType})`);
 
@@ -301,7 +376,7 @@ and return minimum valid values — do not return null for any required field.`)
     }
 
     console.log(`✅ Presales Phase 1 complete. Score: ${analysis.overall_score}/10 | Outcome: ${analysis.call_outcome} | Authenticity: ${analysis.call_authenticity}`);
-    return analysis;
+    return { ...analysis, analysis_path: 'gemini-audio', analysis_model: modelName };
 }
 
 /**
@@ -375,7 +450,9 @@ async function runPresalesAnalysis(ticketId, ticket) {
             speakers:   analysis.scores?.speakers   ?? null,
             number_requests: numberRequests,
             agent_intro_name: noConversation ? null : cleanIntroName(analysis.agent_intro_name),
-            skip_reason: analysis.skip_reason || null
+            skip_reason: analysis.skip_reason || null,
+            analysis_path: analysis.analysis_path || 'gemini-audio',
+            analysis_model: analysis.analysis_model || null
         };
 
         // Guard: ticket may have been deleted while analysis was in flight
