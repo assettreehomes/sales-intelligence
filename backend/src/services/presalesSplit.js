@@ -57,21 +57,29 @@ You do not get the audio. You get a timestamped transcript of the call made from
 - start_time_ms comes from the [m:ss] time of the line (m*60000 + s*1000). time in number_requests is that same m:ss.
 - transcript_excerpt is copied from the transcript line, in its own language.`;
 
-const LINE = /^\s*\[?(\d{1,3}):(\d{2})\]?\s+/;
+// Timestamps as Gemini writes them: [0:05], [00:05], [00:00:05], (0:05), 0:05 -, **[0:05]**
+const TS = String.raw`[*_>\-\s]*[\[(]?(?:\d{1,2}:)?\d{1,3}:\d{2}(?:\.\d+)?[\])]?[*_]*`;
+const TS_LINE = new RegExp(`^${TS}`, 'm');
+// A speech line, with or without a timestamp: "[0:05] AGENT: ...", "**PROSPECT:** ...", "AGENT - ..."
+const SPEECH = new RegExp(`^(?:${TS}\\s*[-–:]?\\s*)?[*_\\s]*(AGENT|PROSPECT|OTHER)[*_\\s]*[:\\-–]\\s*(.*)$`, 'i');
 
-/** A usable transcript has at least one "[m:ss] ..." line. */
+/**
+ * A usable transcript has at least one timestamped line, or a "SPEAKERS:" line followed by at least one
+ * more line (e.g. only "[IVR or recorded voice: ...]" markers written without a time).
+ */
 export function isValidTranscript(text) {
-    return typeof text === 'string' && /^\s*\[?\d{1,3}:\d{2}\]?\s/m.test(text);
+    if (typeof text !== 'string' || !text.trim()) return false;
+    if (TS_LINE.test(text)) return true;
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    return lines.length >= 2 && /^[*_]*SPEAKERS\s*:/i.test(lines[0]);
 }
 
-/** Speech lines by speaker. */
+/** Speech lines by speaker (timestamped or not, so a real voice is never missed). */
 export function speechLines(text) {
     const out = { AGENT: [], PROSPECT: [], OTHER: [] };
     for (const raw of String(text || '').split('\n')) {
-        if (!LINE.test(raw)) continue;
-        const rest = raw.replace(LINE, '');
-        const m = rest.match(/^(AGENT|PROSPECT|OTHER)\s*:\s*(.*)$/i);
-        if (m) out[m[1].toUpperCase()].push(m[2].replace(/\{[^}]*\}/g, '').trim());
+        const m = raw.match(SPEECH);
+        if (m) out[m[1].toUpperCase()].push(m[2].replace(/\{[^}]*\}/g, '').replace(/[*_]+/g, '').trim());
     }
     return out;
 }

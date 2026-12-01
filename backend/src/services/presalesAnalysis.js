@@ -326,6 +326,7 @@ export async function analyzePresalesAudio(ticketId, ticketInfo = {}) {
     const mimeType  = mimeTypes[extension] || 'audio/mpeg';
     const prompt    = getPresalesAnalysisPrompt(ticketInfo);
 
+    let splitError = null;
     if (splitEnabled()) {
         try {
             console.log(`📞 Presales split: transcribing ${audioUri} (${mimeType})`);
@@ -334,7 +335,8 @@ export async function analyzePresalesAudio(ticketId, ticketInfo = {}) {
             return split;
         } catch (error) {
             if (is429(error)) throw error; // Vertex quota: let the queue / autoRetry handle it, as before
-            console.warn(`⚠️ Presales split failed for ${ticketId}; falling back to Gemini audio analysis. Reason: ${error.message}`);
+            splitError = String(error?.message || error).slice(0, 200);
+            console.warn(`⚠️ Presales split failed for ${ticketId}; falling back to Gemini audio analysis. Reason: ${splitError}`);
         }
     }
 
@@ -376,7 +378,7 @@ and return minimum valid values — do not return null for any required field.`)
     }
 
     console.log(`✅ Presales Phase 1 complete. Score: ${analysis.overall_score}/10 | Outcome: ${analysis.call_outcome} | Authenticity: ${analysis.call_authenticity}`);
-    return { ...analysis, analysis_path: 'gemini-audio', analysis_model: modelName };
+    return { ...analysis, analysis_path: 'gemini-audio', analysis_model: modelName, split_error: splitError };
 }
 
 /**
@@ -452,7 +454,8 @@ async function runPresalesAnalysis(ticketId, ticket) {
             agent_intro_name: noConversation ? null : cleanIntroName(analysis.agent_intro_name),
             skip_reason: analysis.skip_reason || null,
             analysis_path: analysis.analysis_path || 'gemini-audio',
-            analysis_model: analysis.analysis_model || null
+            analysis_model: analysis.analysis_model || null,
+            ...(analysis.split_error ? { split_error: analysis.split_error } : {})
         };
 
         // Guard: ticket may have been deleted while analysis was in flight
