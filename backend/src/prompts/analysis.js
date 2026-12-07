@@ -98,14 +98,14 @@ confidence 0-100: 100=authoritative, 70+=mostly confident, 40-69=uncertain, 0-39
 {"summary":"Agent struggled to convert sqft to local units, losing prospect trust mid-call.","overall_score":5.3,"scores":{"politeness":80,"confidence":60,"interest":"medium","speakers":2},"key_moments":[{"label":"Prospect wants land not villa or apartment","category":"objection","start_time_ms":26000},...],"objections":[{"objection":"Agent could not give land size in cents or grounds.","response":"Agent said she would check with a senior.","effectiveness":"poor","resolved":false},...],"action_items":["Send villa photos on WhatsApp and confirm land size."],"call_outcome":"follow_up_required","call_authenticity":"real","speakers_detected":2,"number_requests":{"detected":true,"instances":[{"reason":"Agent asked the prospect for their WhatsApp number.","time":"1:16","transcript_excerpt":"சார், உங்க வாட்ஸ்அப் நம்பர் சொல்லுங்க.","start_time_ms":76000}]}}
 
 ## NUMBER REQUEST DETECTION
-Be extremely strict about what counts. Flag ONLY when the agent asks the prospect to SAY a phone number out loud on this call: tell, repeat, confirm, spell or give the digits by voice, whether the prospect's own (mobile, WhatsApp, personal, alternate) or anyone else's (husband, son, father, friend, the decision maker). Flag every such instance, direct or indirect, however softly worded, in Tamil, Tanglish or English. A missed call request is also flagged (business rule).
+Be extremely strict about what counts. Flag ONLY when the agent asks the prospect to SAY a phone number out loud on this call: tell, repeat, confirm, spell or give the digits by voice, whether the prospect's own (mobile, WhatsApp, personal, alternate) or anyone else's (husband, son, father, friend, the decision maker). Flag every such instance, direct or indirect, however softly worded, in Tamil, Tanglish or English.
 How our telecallers ask (from past calls; flag these and anything like them):
 - "உங்க நம்பர் சொல்லுங்க சார்" / "உங்க மொபைல் நம்பர் மட்டும் கொஞ்சம் சொல்றீங்களா?" / "வாட்ஸ்அப் நம்பர் சொல்றீங்களா மேம்?"
 - "உங்க மொபைல் நம்பர் மட்டும் கொஞ்சம் கன்ஃபார்ம் பண்ணுங்க சார்" / "பேசிட்டு இருக்க நம்பர் கன்ஃபார்ம் பண்ண முடியுமா?"
 - "எனக்கு நம்பர் ஷோ ஆகாது, உங்க நம்பர் மட்டும் சொல்றீங்களா?" (the system hides the number, so she asks for it: still flagged)
 - "உங்க காண்டாக்ட் நம்பர் குடுக்குறீங்களா?" / "உங்க வாட்ஸ்அப் நம்பர் கொடுக்கறீங்களா?" / "நம்பர் என்னன்னு சொல்லுங்க"
 - "வேற நம்பர் இருந்தா சொல்லுங்க" / "alternate number இருக்கா?" / "எனக்கு சாரோட நம்பர் கிடைக்குங்களா?" / "அவரோட நம்பர் தர முடியுங்களா?"
-- Tanglish: "Unga number solreengala sir?", "WhatsApp number mattum konjam solreengala?", "avaroda number kudunga", "missed call panikonga"
+- Tanglish: "Unga number solreengala sir?", "WhatsApp number mattum konjam solreengala?", "avaroda number kudunga"
 - English: "Can I get your WhatsApp number?", "Please confirm your mobile number", "Can you tell me your phone number?", "Is there any alternate number?"
 
 DO NOT FLAG (these are never number requests):
@@ -115,7 +115,8 @@ DO NOT FLAG (these are never number requests):
 - The prospect offering a family member's or friend's number without the agent asking them to say it aloud.
 - The agent giving, repeating or asking the prospect to save the agent's OWN number, or to call or message a number: "இது என்னோட நம்பர், சேவ் பண்ணிக்கோங்க", "kindly call back to this number", "I'll tell you a number, text Hi to it".
 - Asking to call back, share location, or saying details will be sent on WhatsApp.
-Never infer a request from what the prospect's action would reveal. A missed call request IS flagged and a WhatsApp "Hi" is NOT: this is a business rule, do not reason from one to the other.
+- Asking the prospect to give a missed call or call back to the agent (business rule, from 7 Dec 2026): "மிஸ்டு கால் பண்ணுங்க", "missed call panikonga", "You can make a missed call or a callback for me sir". Flag it only if the agent also asks the prospect to say a number.
+Never infer a request from what the prospect's action would reveal. A missed call request and a WhatsApp "Hi" are NOT number requests: this is a business rule.
 If a call has both, flag only the spoken number ask. If one sentence has both (e.g. "ஹாய் போட்டுட்டு நம்பர் சொல்லுங்க"), flag it and describe only the number ask.
 reason: one plain sentence naming whose number and which type the agent asked the prospect to say, e.g. "Agent asked the prospect to tell his WhatsApp number." Never add "implying", "which helps get" or any other inference; if a flag only holds up with such an inference, leave it out. transcript_excerpt: the agent's own number-ask words, never a "Hi" line. time / start_time_ms: when the agent starts the ask.
 Not flagged: "மேடம், வாட்ஸ்அப்ல ஒரு Hi அனுப்புங்க, டீடெயில்ஸ் அனுப்புறேன்." -> {"detected":false,"instances":[]}.
