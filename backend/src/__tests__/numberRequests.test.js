@@ -3,7 +3,7 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isWhatsAppGreetingOnly, dropWhatsAppGreetings } from '../utils/numberRequests.js';
+import { isMissedCallOnly, isWhatsAppGreetingOnly, dropWhatsAppGreetings } from '../utils/numberRequests.js';
 
 const hiOnly = [
     "Agent asked the prospect to send a 'Hi' on WhatsApp so she could share property details.",
@@ -42,7 +42,6 @@ const numberAsks = [
     "Agent asked the prospect to send a Hi on WhatsApp, which she followed by asking for his alternate number.",
     "Agent asked the prospect to send a Hi from his other number.",
     "Agent asked the prospect to send a Hi from the number his son uses on WhatsApp.",
-    "Agent asked the prospect to give a missed call and send a Hi on WhatsApp.",
     "Agent asked him to send a Hi if WhatsApp is on the same number, otherwise to give another one.",
     "Agent asked the prospect to send a 'Hi' on WhatsApp so she could get the husband's number to share project details.",
     "Agent asked the prospect to have their son send a 'Hi' message to a WhatsApp number for further communication.",
@@ -73,5 +72,37 @@ describe('dropWhatsAppGreetings', () => {
     });
     it('handles a missing or empty result', () => {
         assert.deepEqual(dropWhatsAppGreetings(undefined), { detected: false, instances: [] });
+    });
+});
+
+// 7 Dec 2026 (Gokul): a missed call or call back to the agent is not a number request. Reasons from Plumbline history.
+describe('isMissedCallOnly', () => {
+    const missedOnly = [
+        "Agent asked the prospect to give a missed call.",
+        "Agent asked the prospect to give a missed call or call back.",
+        "Agent asked the prospect to give a missed call to their number.",
+        "Agent asked the prospect to give a missed call and send a Hi on WhatsApp.",
+        "Agent asked the prospect to call back on this number when free."
+    ];
+    const stillAsks = [
+        "Agent asked for the prospect's mobile number for a callback.",
+        "Agent asked for the prospect's phone number to call back.",
+        "Agent asked for the prospect's current number to call back.",
+        "Agent asked if the prospect would provide their number for the callback.",
+        "Agent reiterated the need for the prospect's 10-digit mobile number for the team to contact them for a callback.",
+        "Agent asked the person to tell their father to give a missed call.",
+        "Agent asked the prospect to give a missed call from his other number.",
+        "Agent asked the prospect to give a missed call and then asked for his alternate number.",
+        "Agent asked the prospect to give a missed call, then tell his contact."
+    ];
+    for (const reason of missedOnly) {
+        it(`drops: ${reason.slice(0, 60)}`, () => assert.equal(isMissedCallOnly({ reason }), true));
+    }
+    for (const reason of stillAsks) {
+        it(`keeps: ${reason.slice(0, 60)}`, () => assert.equal(isMissedCallOnly({ reason }), false));
+    }
+    it('clears the flag on a missed-call-only call (Mariya, 6 Dec 2026)', () => {
+        const out = dropWhatsAppGreetings({ detected: true, instances: [{ reason: missedOnly[1] }] });
+        assert.deepEqual(out, { detected: false, instances: [] });
     });
 });
