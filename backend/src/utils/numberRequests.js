@@ -51,8 +51,9 @@ const SAFE_NUMBER = [
 const ANY_NUMBER = new RegExp(String.raw`\b${NUMBER_WORD}`, 'i');
 // A Hi from (or a number of) a son, wife, friend... gets someone else's number: always keep
 const THIRD_PARTY = /\b(?:son|daughter|wife|husband|spouse|father|mother|brother|sister|friend|relative|colleague|family member)(?:'s)?\b/i;
-// Asks that capture the number without saying "number": a missed call, "send your contact", "give another one"
-const INDIRECT_ASK = /missed\s*call|\b(?:share|send|give|drop|forward|tell)\s+(?:me\s+)?(?:your|his|her|their|the prospect's|the customer's)\s+contact\b|\b(?:another|other|alternate|alternative|backup|different|second)\s+(?:one|line|contact)\b/i;
+// Asks that capture the number without saying "number": "send your contact", "give another one".
+// (A missed call was here until 7 Dec 2026; Gokul: a missed call or call back is not a number request.)
+const INDIRECT_ASK = /\b(?:share|send|give|drop|forward|tell)\s+(?:me\s+)?(?:your|his|her|their|the prospect's|the customer's)\s+contact\b|\b(?:another|other|alternate|alternative|backup|different|second)\s+(?:one|line|contact)\b/i;
 
 export function isWhatsAppGreetingOnly(instance) {
     const reason = String(instance?.reason || '');
@@ -63,8 +64,21 @@ export function isWhatsAppGreetingOnly(instance) {
     return !ANY_NUMBER.test(ask) && !INDIRECT_ASK.test(ask);
 }
 
+// 7 Dec 2026 (Gokul): asking the prospect to give a missed call or call back to the agent is not a number request
+// (Plumbline escalation of Mariya's 6 Dec call). Dropped only when the reason, once the model's justification is
+// removed, names no number and no "send your contact" / "another one" ask; anything unclear is kept.
+const MISSED_CALL = /missed\s*call|\bcall(?:ing)?[\s-]*back\b|\bcallback\b|\bgive\s+(?:her|him|the agent|me)\s+a\s+(?:call|ring)\b/i;
+
+export function isMissedCallOnly(instance) {
+    const reason = String(instance?.reason || '');
+    if (!MISSED_CALL.test(reason) || THIRD_PARTY.test(reason)) return false;
+    let ask = reason.replace(RATIONALE, ' ');
+    for (const re of SAFE_NUMBER) ask = ask.replace(re, ' ');
+    return !ANY_NUMBER.test(ask) && !INDIRECT_ASK.test(ask);
+}
+
 export function dropWhatsAppGreetings(numberRequests) {
     const instances = Array.isArray(numberRequests?.instances) ? numberRequests.instances : [];
-    const kept = instances.filter(inst => !isWhatsAppGreetingOnly(inst));
+    const kept = instances.filter(inst => !isWhatsAppGreetingOnly(inst) && !isMissedCallOnly(inst));
     return { ...numberRequests, detected: kept.length > 0, instances: kept };
 }
