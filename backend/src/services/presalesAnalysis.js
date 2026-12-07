@@ -15,7 +15,7 @@ import { dirname, join } from 'path';
 import { claimInFlight, releaseInFlight } from './inFlight.js';
 import {
     splitEnabled, TRANSCRIPT_PROMPT, isValidTranscript, noConversationByRule, buildScoringPrompt,
-    needsReview, firstModel, scoreViaRouter, SONNET
+    needsReview, firstModel, scoreViaRouter, SONNET, transcriptPastEnd, analysisPastEnd, dropAsksPastEnd
 } from './presalesSplit.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -280,6 +280,9 @@ async function transcribePresales(audioUri, mimeType) {
 /** Split path: Gemini transcript, then rule / Claude Haiku / Claude Sonnet scoring through the ai-router. */
 async function analyzePresalesSplit(ticketId, audioUri, mimeType, ticketInfo) {
     const transcript = await transcribePresales(audioUri, mimeType);
+    // An invented transcript (timed after the call ended) is never scored: fall back to Gemini audio.
+    const badTranscript = transcriptPastEnd(transcript, ticketInfo.duration_seconds);
+    if (badTranscript) throw new Error(`invented transcript: ${badTranscript}`);
 
     const byRule = noConversationByRule(transcript);
     if (byRule) {
@@ -308,6 +311,10 @@ async function analyzePresalesSplit(ticketId, audioUri, mimeType, ticketInfo) {
             console.warn(`⚠️ Presales split: Sonnet re-check failed for ${ticketId}; keeping Haiku result. ${error.message}`);
         }
     }
+
+    // A result with a moment or number ask after the call ended was made up: fall back to Gemini audio.
+    const badResult = analysisPastEnd(scored.analysis, ticketInfo.duration_seconds);
+    if (badResult) throw new Error(`invented analysis: ${badResult}`);
 
     return { ...scored.analysis, analysis_path: `split-${scored.provider}`, analysis_model: scored.model };
 }
@@ -443,7 +450,8 @@ async function runPresalesAnalysis(ticketId, ticket) {
         const noConversation = analysis.call_authenticity === 'no_conversation';
         const numberRequests = noConversation
             ? { detected: false, instances: [] }
-            : dropWhatsAppGreetings(analysis.number_requests || { detected: false, instances: [] });
+            : dropAsksPastEnd(dropWhatsAppGreetings(analysis.number_requests || { detected: false, instances: [] }),
+                ticketInfo.duration_seconds);
         const rating = noConversation ? null : (analysis.overall_score ?? null);
         const normalizedScores = {
             politeness: analysis.scores?.politeness ?? null,

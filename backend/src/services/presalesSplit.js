@@ -120,6 +120,78 @@ export function noConversationByRule(text) {
     };
 }
 
+// 7 Dec 2026 (Gokul): on very short calls the split path sometimes invented a whole conversation — e.g. a 7-second
+// "Good morning, welcome to Asset Tree Homes, hello" became a 2BHK pitch with a number ask at 1:00 (Plumbline
+// escalation 5497768c). From 1 to 7 Dec, 1,292 of 9,052 split-claude calls had moments after the call ended and
+// 39 number alerts were timed after the end. Anything timed after the call ended cannot be real, so such a transcript
+// or result is rejected and the call falls back to the Gemini audio analysis.
+
+/**
+ * Latest second the call can contain; null when the length is unknown. Generous on purpose: Gemini's timestamps
+ * drift on real calls (old path: median 1.2x the length when over), invented ones run ~14x. With +50% (at least
+ * +10 s), 1 to 7 Dec would have caught 1,189 invented split results and all 38 fake alerts, and only 10 of 13,077
+ * old-path calls.
+ */
+export function callEndLimit(durationSeconds) {
+    const d = Number(durationSeconds);
+    if (!Number.isFinite(d) || d <= 0) return null;
+    return d + Math.max(10, d * 0.5);
+}
+
+function toSeconds(stamp) {
+    const parts = String(stamp ?? '').trim().split(':').map(Number);
+    if (parts.length < 2 || parts.length > 3 || parts.some(n => !Number.isFinite(n))) return NaN;
+    return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+/** Second of the last timestamp in a transcript (0 when it has none). */
+export function lastTranscriptSecond(text) {
+    let last = 0;
+    for (const raw of String(text || '').split('\n')) {
+        const m = raw.match(/^[*_>\-\s]*[\[(]?((?:\d{1,2}:)?\d{1,3}:\d{2})(?:\.\d+)?[\])]?/);
+        if (m) { const sec = toSeconds(m[1]); if (Number.isFinite(sec) && sec > last) last = sec; }
+    }
+    return last;
+}
+
+function momentSecond(item) {
+    const ms = Number(item?.start_time_ms);
+    if (Number.isFinite(ms) && ms > 0) return ms / 1000;
+    const sec = toSeconds(item?.time);
+    return Number.isFinite(sec) ? sec : 0;
+}
+
+/** Why a transcript cannot belong to a call of this length, or null when it fits. */
+export function transcriptPastEnd(text, durationSeconds) {
+    const limit = callEndLimit(durationSeconds);
+    if (limit === null) return null;
+    const last = lastTranscriptSecond(text);
+    return last > limit ? `transcript runs to ${last}s but the call is ${Number(durationSeconds)}s` : null;
+}
+
+/** Why an analysis cannot belong to a call of this length (a moment or number ask after the end), or null. */
+export function analysisPastEnd(analysis, durationSeconds) {
+    const limit = callEndLimit(durationSeconds);
+    if (limit === null || !analysis) return null;
+    const asks = Array.isArray(analysis.number_requests?.instances) ? analysis.number_requests.instances : [];
+    const moments = Array.isArray(analysis.key_moments) ? analysis.key_moments : [];
+    const ask = Math.max(0, ...asks.map(momentSecond));
+    if (ask > limit) return `number ask at ${Math.round(ask)}s but the call is ${Number(durationSeconds)}s`;
+    const moment = Math.max(0, ...moments.map(momentSecond));
+    if (moment > limit) return `key moment at ${Math.round(moment)}s but the call is ${Number(durationSeconds)}s`;
+    return null;
+}
+
+/** Number asks timed after the call ended are dropped on every path (they cannot have happened on this call). */
+export function dropAsksPastEnd(numberRequests, durationSeconds) {
+    const instances = Array.isArray(numberRequests?.instances) ? numberRequests.instances : [];
+    const limit = callEndLimit(durationSeconds);
+    if (limit === null) return numberRequests;
+    const kept = instances.filter(inst => momentSecond(inst) <= limit);
+    if (kept.length === instances.length) return numberRequests;
+    return { ...numberRequests, detected: kept.length > 0, instances: kept };
+}
+
 /** The live presales prompt, told it is reading a transcript, with the transcript at the end. */
 export function buildScoringPrompt(livePrompt, transcript) {
     return `${livePrompt}\n\n${TRANSCRIPT_SECTION}\n\n## Transcript\n${transcript}`;
