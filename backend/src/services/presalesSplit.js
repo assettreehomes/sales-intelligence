@@ -84,24 +84,61 @@ export function speechLines(text) {
     return out;
 }
 
+// 11 Dec 2026 (Gokul): real calls were being dropped as "network message". Lead 1048142's 12:29 PM call
+// (83 s MCube talk time, customer talking about the cab pickup and saying he will come) was marked
+// no_conversation by this rule, so it got no AI analysis and no Plumbline AI Call Summary in Sell.Do.
+// Cause: the rule only knew a call had a customer when a line matched SPEECH exactly; any other way of writing
+// a turn (a label it does not read, a line with no label) looked like "nobody spoke", and when no marker word
+// was found either, it fell through to 'network_message'. 10-11 Dec: 854 calls marked network_message this way
+// against 69 voicemail and 107 ringing, 131 of them 60 s or longer.
+// Now the rule only decides when it has positive evidence of no conversation:
+//   - every line is the SPEAKERS line, a [marker] line or at most one short agent line (anything else may be
+//     speech, so Claude reads it),
+//   - the SPEAKERS line does not say 2 or more people,
+//   - a marker names what was heard (no more 'network_message' by default).
+// And a call RULE_MAX_SECONDS (45 s) or longer is never written off by rule: analyzePresalesSplit sends it to
+// the Gemini audio analysis, which listens to the call itself.
+export const RULE_MAX_SECONDS = Number.isFinite(Number(process.env.PRESALES_RULE_MAX_SECONDS))
+    && process.env.PRESALES_RULE_MAX_SECONDS !== ''
+    ? Number(process.env.PRESALES_RULE_MAX_SECONDS)
+    : 45;
+const SPEAKERS_LINE = /^[*_]*SPEAKERS[*_]*\s*:\s*[*_]*\s*(\d+)?/i;
+const MARKER_LINE = new RegExp(`^(?:${TS}\\s*[-–:]?\\s*)?(?:[*_]*\\[[^\\]]*\\][*_]*\\s*)+$`);
+
+/** Text of the [marker] lines only: "busy" or "ring" said by a person must not choose the skip reason. */
+function markerText(text) {
+    return String(text || '').split('\n').map(l => l.trim()).filter(l => MARKER_LINE.test(l)).join(' ').toLowerCase();
+}
+
 /**
  * When nobody real ever spoke (only ringing / music / voicemail / IVR / network message, and at most one
  * very short agent line like "Hello?"), mark the call no_conversation without calling any AI.
- * Anything else (any prospect or other voice, or the agent talking more) goes to Claude, which also
- * decides fake calls.
+ * Anything else (any prospect or other voice, the agent talking more, or any line that is not plainly a marker)
+ * goes to Claude, which also decides fake calls. Returns null when in doubt.
  */
 export function noConversationByRule(text) {
+    const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
     const s = speechLines(text);
     if (s.PROSPECT.length || s.OTHER.length) return null;
     if (s.AGENT.length > 1) return null;
     if (s.AGENT.length === 1 && s.AGENT[0].split(/\s+/).filter(Boolean).length > 6) return null;
-    const low = String(text).toLowerCase();
+    for (const line of lines) {
+        const sp = line.match(SPEAKERS_LINE);
+        if (sp) {
+            if (Number(sp[1]) >= 2) return null;
+            continue;
+        }
+        if (SPEECH.test(line) || MARKER_LINE.test(line)) continue;
+        return null; // a line we cannot read may be the customer talking
+    }
+    const low = markerText(text);
     const skip = /voicemail/.test(low) ? 'voicemail'
         : /ivr|recorded voice|robot/.test(low) ? 'ivr_or_robot'
         : /network message|switched off|not reachable|does not exist|busy/.test(low) ? 'network_message'
         : /music|caller tune/.test(low) ? 'music'
         : /ring/.test(low) ? 'ringing'
-        : 'network_message';
+        : null;
+    if (!skip) return null;
     const heard = { voicemail: 'a voicemail greeting', ivr_or_robot: 'a recorded or automated voice',
         network_message: 'a network message', music: 'a caller tune or music', ringing: 'only ringing' }[skip];
     return {

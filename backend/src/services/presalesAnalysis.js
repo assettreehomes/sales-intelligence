@@ -15,7 +15,8 @@ import { dirname, join } from 'path';
 import { claimInFlight, releaseInFlight } from './inFlight.js';
 import {
     splitEnabled, TRANSCRIPT_PROMPT, isValidTranscript, noConversationByRule, buildScoringPrompt,
-    needsReview, firstModel, scoreViaRouter, SONNET, transcriptPastEnd, analysisPastEnd, dropAsksPastEnd
+    needsReview, firstModel, scoreViaRouter, SONNET, transcriptPastEnd, analysisPastEnd, dropAsksPastEnd,
+    RULE_MAX_SECONDS
 } from './presalesSplit.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -285,6 +286,11 @@ async function analyzePresalesSplit(ticketId, audioUri, mimeType, ticketInfo) {
     if (badTranscript) throw new Error(`invented transcript: ${badTranscript}`);
 
     const byRule = noConversationByRule(transcript);
+    // 11 Dec 2026: a 45 s+ answered call is never written off from the transcript alone (lead 1048142's 83 s call
+    // was). Throwing sends it to the Gemini audio analysis, which listens to the call itself.
+    if (byRule && Number(ticketInfo.duration_seconds) >= RULE_MAX_SECONDS) {
+        throw new Error(`transcript shows no conversation on a ${ticketInfo.duration_seconds}s call (${byRule.skip_reason}); checking the audio`);
+    }
     if (byRule) {
         console.log(`📞 Presales split: ${ticketId} no conversation by rule (${byRule.skip_reason})`);
         return { ...validatePresalesAnalysis(byRule), analysis_path: 'split-rule', analysis_model: null };
