@@ -7,6 +7,7 @@ import { dirname, join } from 'path';
 // Queue + retry imports
 import { proQueue, flashQueue } from './services/queues.js';
 import { startAutoRetry } from './services/autoRetry.js';
+import { startReanalyzeQueue } from './services/reanalyzeQueue.js';
 import { startNumberRequestSummary } from './services/numberRequestSummary.js';
 import { resetStuckTickets } from './services/stuckTickets.js';
 
@@ -157,6 +158,7 @@ app.listen(PORT, () => {
     }).catch(err => console.warn('Startup cleanup failed:', err.message));
 
     startAutoRetry();
+    startReanalyzeQueue();
     startNumberRequestSummary();
 });
 
