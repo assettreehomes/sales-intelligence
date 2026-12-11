@@ -20,7 +20,8 @@ import { isInFlight } from './inFlight.js';
 const POLL_MS = Number(process.env.REANALYZE_POLL_MS) || 30 * 1000;
 const CONCURRENCY = Number(process.env.REANALYZE_CONCURRENCY) || 2;
 const MAX_TRIES = 3;
-const TICKET_COLS = 'id, source, status, telecmi_filename, mcube_recording_url, client_id, clientname, durationseconds, selldo_agent_name, selldo_agent_email, agent_name, telecmi_lead_id, selldo_team_name';
+// Only columns that exist on tickets: one unknown column makes the whole read fail.
+const TICKET_COLS = 'id, source, status, telecmi_filename, mcube_recording_url, client_id, clientname, durationseconds, selldo_agent_name, selldo_agent_email, telecmi_lead_id, selldo_team_name';
 
 let running = 0;
 let polling = false;
@@ -32,7 +33,8 @@ async function finish(id, fields) {
 /** Re-run one queued call. Never throws. */
 export async function reanalyzeOne(row) {
     try {
-        const { data: ticket } = await supabaseAdmin.from('tickets').select(TICKET_COLS).eq('id', row.ticket_id).maybeSingle();
+        const { data: ticket, error: readError } = await supabaseAdmin.from('tickets').select(TICKET_COLS).eq('id', row.ticket_id).maybeSingle();
+        if (readError) throw new Error(`ticket read failed: ${readError.message}`);
         if (!ticket) return finish(row.id, { result: 'call not found' });
         if (!['telecmi', 'mcube'].includes(ticket.source)) return finish(row.id, { result: `not a presales call (${ticket.source})` });
         if (isInFlight(ticket.id)) {
@@ -51,7 +53,7 @@ export async function reanalyzeOne(row) {
         await triggerPresalesAnalysis(ticket.id, {
             caller_number:    ticket.client_id,
             caller_name:      ticket.clientname,
-            agent_name:       ticket.selldo_agent_name || ticket.agent_name || null,
+            agent_name:       ticket.selldo_agent_name || null,
             agent_email:      ticket.selldo_agent_email || null,
             duration_seconds: ticket.durationseconds || null,
             lead_id:          ticket.telecmi_lead_id || null,
