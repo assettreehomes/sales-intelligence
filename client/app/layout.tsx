@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Poppins } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/contexts/AuthContext";
@@ -59,6 +60,8 @@ export default function RootLayout({
             <AppToaster />
           </AuthProvider>
         </ThemeProvider>
+        <link rel="stylesheet" href="https://belvedere.assettreehomes.com/ath-motion.css" />
+        <Script src="https://belvedere.assettreehomes.com/ath-motion.js" strategy="afterInteractive" />
       </body>
     </html>
   );
